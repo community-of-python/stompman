@@ -5,19 +5,19 @@ version = "0"
 
 [dependency-groups]
 dev = [
-    "anyio==4.15.1",
-    "faker==40.44.0",
-    "hypothesis==6.170.13",
+    "anyio==4.16.0",
+    "faker==40.63.0",
+    "hypothesis==6.170.23",
     "mypy==2.4.1",
     "polyfactory==3.5.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pytest-timeout==2.4.0",
-    "ruff==0.17.3",
+    "ruff==0.17.6",
     "uvloop==0.23.0",
 ]
 ws = [
-    "websockets==17.3",
+    "websockets==17.4",
 ]
 
 [tool.uv]
