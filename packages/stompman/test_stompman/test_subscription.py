@@ -131,14 +131,12 @@ async def test_client_subscriptions_lifespan_with_active_subs_in_aexit(
                 )
                 await SomeError.raise_after_tick()
     else:
-        with pytest.raises(ExceptionGroup) as exc_info:  # ruff: ignore[pytest-raises-with-multiple-statements]
+        with pytest.RaisesGroup(SomeError):
             async with asyncio.TaskGroup() as task_group, EnrichedClient(connection_class=connection_class) as client:
                 await client.subscribe(
                     destination, handler=noop_message_handler, on_suppressed_exception=noop_error_handler
                 )
                 task_group.create_task(SomeError.raise_after_tick())
-
-        assert exc_info.value.exceptions == (SomeError(),)
 
     assert collected_frames == enrich_expected_frames(
         SubscribeFrame(headers={"id": subscription_id, "destination": destination, "ack": "client-individual"}),
@@ -358,22 +356,10 @@ async def test_client_listen_raises_on_aexit(monkeypatch: pytest.MonkeyPatch, fa
         await asyncio.sleep(0)
         await drop_active_connection(client)
 
-    with pytest.raises(ExceptionGroup) as exc_info:  # ruff: ignore[pytest-raises-with-multiple-statements]
+    with pytest.RaisesGroup(pytest.RaisesGroup(pytest.RaisesGroup(FailedAllConnectAttemptsError))):
         async with asyncio.TaskGroup() as task_group, EnrichedClient(connection_class=connection_class) as client:
             await client.subscribe(faker.pystr(), noop_message_handler, on_suppressed_exception=noop_error_handler)
             task_group.create_task(close_connection_soon(client))
-
-    assert len(exc_info.value.exceptions) == 1
-    inner_group = exc_info.value.exceptions[0]
-
-    assert isinstance(inner_group, ExceptionGroup)
-    assert len(inner_group.exceptions) == 1
-
-    inner_inner_group = inner_group.exceptions[0]
-    assert isinstance(inner_inner_group, ExceptionGroup)
-    assert len(inner_inner_group.exceptions) == 1
-
-    assert isinstance(inner_inner_group.exceptions[0], FailedAllConnectAttemptsError)
 
 
 async def test_subscription_sends_ack_for_message_received_after_reconnection(
