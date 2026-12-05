@@ -65,9 +65,8 @@ class ConnectionLifespan(AbstractConnectionLifespan):
             raise AssertionError(msg)  # pragma: no cover
 
         try:
-            connected_frame = await asyncio.wait_for(
-                take_connected_frame_and_collect_other_frames(), timeout=self.connection_confirmation_timeout
-            )
+            async with asyncio.timeout(self.connection_confirmation_timeout):
+                connected_frame = await take_connected_frame_and_collect_other_frames()
         except TimeoutError:
             return ConnectionConfirmationTimeout(timeout=self.connection_confirmation_timeout, frames=collected_frames)
 
