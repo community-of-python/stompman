@@ -93,25 +93,15 @@ async def test_client_connection_lifespan_adds_custom_connect_headers() -> None:
 
 
 @pytest.mark.usefixtures("mock_sleep")
-async def test_client_connection_lifespan_connection_not_confirmed(
-    monkeypatch: pytest.MonkeyPatch, faker: faker.Faker
-) -> None:
-    async def mock_wait_for(future: Coroutine[Any, Any, Any], timeout: float) -> object:
-        assert timeout == connection_confirmation_timeout
-        task = asyncio.create_task(future)
-        await asyncio.sleep(0)
-        return await original_wait_for(task, 0)
-
-    original_wait_for = asyncio.wait_for
-    monkeypatch.setattr("asyncio.wait_for", mock_wait_for)
+async def test_client_connection_lifespan_connection_not_confirmed() -> None:
     error_frame = build_dataclass(ErrorFrame)
-    connection_confirmation_timeout = faker.pyint()
+    connection_confirmation_timeout = 0
 
     class MockConnection(BaseMockConnection):
         @staticmethod
         async def read_frames() -> AsyncGenerator[AnyServerFrame, None]:
             yield error_frame
-            await asyncio.sleep(0)
+            await asyncio.Future()
 
     with pytest.raises(FailedAllConnectAttemptsError) as exc_info:
         await EnrichedClient(
