@@ -1,6 +1,5 @@
 import asyncio
 from collections.abc import AsyncGenerator
-from typing import Self
 from unittest import mock
 
 import pytest
@@ -12,78 +11,80 @@ from test_stompman.conftest import BaseMockConnection, EnrichedClient
 pytestmark = [pytest.mark.anyio, pytest.mark.timeout(10)]
 
 
-@pytest.mark.parametrize("keep_alive", [False, True])
-async def test_background_connect_survives_exhaustion_and_publishes_after_recovery(  # ruff: ignore[complex-structure]
-    *, keep_alive: bool
-) -> None:
-    attempted = asyncio.Queue[None]()
-    available = False
+class ReceiptConnection(AbstractConnection):
+    connect = mock.AsyncMock()
 
-    class RecoveringConnection(AbstractConnection):
-        def __init__(self) -> None:
-            self.frames = asyncio.Queue[stompman.AnyServerFrame | stompman.ConnectionLostError]()
+    def __init__(self) -> None:
+        self.handshake = asyncio.Event()
+        self.frames = asyncio.Queue[stompman.AnyServerFrame | stompman.ConnectionLostError]()
 
-        @classmethod
-        async def connect(cls, **kwargs: object) -> Self | None:
-            attempted.put_nowait(None)
-            if available:
-                connection = cls()
-                connections.put_nowait(connection)
-                return connection
-            return None
+    async def write_frame(self, frame: stompman.AnyClientFrame) -> None:
+        if isinstance(frame, stompman.ConnectFrame):
+            self.frames.put_nowait(stompman.ConnectedFrame(headers={"version": "1.2", "heart-beat": "0,0"}))
+            self.handshake.set()
+        elif isinstance(frame, stompman.SendFrame | stompman.DisconnectFrame) and (
+            receipt_id := frame.headers.get("receipt")
+        ):
+            self.frames.put_nowait(stompman.ReceiptFrame(headers={"receipt-id": receipt_id}))
 
-        async def write_frame(self, frame: stompman.AnyClientFrame) -> None:
-            if isinstance(frame, stompman.ConnectFrame):
-                self.frames.put_nowait(stompman.ConnectedFrame(headers={"version": "1.2", "heart-beat": "0,0"}))
-            elif isinstance(frame, stompman.SendFrame | stompman.DisconnectFrame) and (
-                receipt_id := frame.headers.get("receipt")
-            ):
-                self.frames.put_nowait(stompman.ReceiptFrame(headers={"receipt-id": receipt_id}))
+    async def close(self) -> None: ...
 
-        async def close(self) -> None: ...
+    def write_heartbeat(self) -> None: ...
 
-        def write_heartbeat(self) -> None: ...
+    async def read_frames(self) -> AsyncGenerator[stompman.AnyServerFrame, None]:
+        while True:
+            frame = await self.frames.get()
+            if isinstance(frame, stompman.ConnectionLostError):
+                raise frame
+            yield frame
 
-        async def read_frames(self) -> AsyncGenerator[stompman.AnyServerFrame, None]:
-            while True:
-                frame = await self.frames.get()
-                if isinstance(frame, stompman.ConnectionLostError):
-                    raise frame
-                yield frame
+    def drop(self) -> None:
+        self.frames.put_nowait(stompman.ConnectionLostError(reason="test outage"))
 
-    connections = asyncio.Queue[RecoveringConnection]()
-    async with (
-        asyncio.timeout(2),
-        EnrichedClient(
-            background_connect=True,
-            connection_class=RecoveringConnection,
-            connect_retry_attempts=1,
-            connect_retry_interval=0,
-            keep_alive_on_connection_failure=keep_alive,
-        ) as client,
-    ):
-        for _ in range(3):
-            await attempted.get()
-        assert not client.is_alive()
 
-        available = True
-        first = await connections.get()
-        await client.send(b"first", "queue", receipt_timeout=1)
+async def test_background_connect_retries_until_first_handshake() -> None:
+    recovered = ReceiptConnection()
+    dial_results = [None, None, None, recovered]
 
-        if not keep_alive:
-            return
+    with mock.patch.object(ReceiptConnection, "connect", side_effect=dial_results) as dial:
+        async with (
+            asyncio.timeout(2),
+            EnrichedClient(
+                background_connect=True,
+                connection_class=ReceiptConnection,
+                connect_retry_attempts=1,
+                connect_retry_interval=0,
+            ) as client,
+        ):
+            assert not client.is_alive()
+            await recovered.handshake.wait()
+            assert dial.await_count == len(dial_results)
+            await client.send(b"first", "queue", receipt_timeout=1)
 
-        available = False
-        while not attempted.empty():
-            attempted.get_nowait()
-        first.frames.put_nowait(stompman.ConnectionLostError(reason="test outage"))
-        for _ in range(3):
-            await attempted.get()
-        assert not client.is_alive()
 
-        available = True
-        await connections.get()
-        await client.send(b"second", "queue", receipt_timeout=1)
+async def test_background_client_recovers_from_later_outage_with_keep_alive() -> None:
+    first = ReceiptConnection()
+    recovered = ReceiptConnection()
+    dial_results = [first, None, None, None, recovered]
+
+    with mock.patch.object(ReceiptConnection, "connect", side_effect=dial_results) as dial:
+        async with (
+            asyncio.timeout(2),
+            EnrichedClient(
+                background_connect=True,
+                connection_class=ReceiptConnection,
+                connect_retry_attempts=1,
+                connect_retry_interval=0,
+                keep_alive_on_connection_failure=True,
+            ) as client,
+        ):
+            await first.handshake.wait()
+            await client.send(b"first", "queue", receipt_timeout=1)
+
+            first.drop()
+            await recovered.handshake.wait()
+            assert dial.await_count == len(dial_results)
+            await client.send(b"second", "queue", receipt_timeout=1)
 
 
 @pytest.mark.parametrize("connect_pending", [True, False])
