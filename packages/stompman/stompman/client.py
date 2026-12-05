@@ -67,6 +67,8 @@ class Client:
     """Force reconnect if no messages received within this interval. None to disable."""
     keep_alive_on_connection_failure: bool = False
     """Keep background connection recovery alive after a retry cycle is exhausted."""
+    background_connect: bool = False
+    """Start without a handshake and retry until connected. Sends and subscriptions keep their normal retry limits."""
     check_server_heartbeat: bool = False
     """Reconnect when negotiated server heartbeats stop. Off by default."""
     max_concurrent_handlers: int | None = 100
@@ -108,6 +110,7 @@ class Client:
             check_server_alive_interval_factor=self.check_server_alive_interval_factor,
             no_message_restart_interval=self.no_message_restart_interval,
             keep_alive_on_connection_failure=self.keep_alive_on_connection_failure,
+            background_connect=self.background_connect,
             check_server_heartbeat=self.check_server_heartbeat,
             on_connection_lost=self._receipts.connection_lost,
             restore_connection=self._restore_connection,

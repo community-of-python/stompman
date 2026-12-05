@@ -20,6 +20,7 @@ from faststream.message import gen_cor_id
 from faststream_stomp.models import StompStreamMessage
 from faststream_stomp.router import StompRoutePublisher
 from polyfactory.factories.pydantic_factory import ModelFactory
+from stompman.connection import Connection
 
 if TYPE_CHECKING:
     from faststream_stomp.broker import StompBroker
@@ -43,6 +44,31 @@ async def run_faststream_app(application: FastStream) -> AsyncGenerator[None, No
         finally:
             application.exit()
             await asyncio.wait([run_task])
+
+
+async def test_publisher_starts_before_first_handshake(
+    first_server_connection_parameters: stompman.ConnectionParameters, faker: faker.Faker
+) -> None:
+    dial = Connection.connect
+    client = stompman.Client(
+        [first_server_connection_parameters],
+        background_connect=True,
+        connect_retry_attempts=1,
+        connect_retry_interval=1,
+    )
+    broker = faststream_stomp.StompBroker(client)
+
+    with mock.patch.object(Connection, "connect", return_value=None) as unavailable:
+        async with asyncio.timeout(10):
+            await broker.start()
+            try:
+                assert not await broker.ping(timeout=0.1)
+                unavailable.assert_awaited()
+                unavailable.side_effect = dial
+                assert await broker.ping(timeout=5)
+                await broker.publish(b"recovered", faker.pystr(), receipt_timeout=2)
+            finally:
+                await broker.stop()
 
 
 @pytest.mark.parametrize("publish_method", ["regular", "batch", "broker_regular", "broker_batch"])

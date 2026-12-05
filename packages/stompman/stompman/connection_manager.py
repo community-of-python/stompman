@@ -69,6 +69,7 @@ class ConnectionManager:
     check_server_alive_interval_factor: int
     no_message_restart_interval: timedelta | None
     keep_alive_on_connection_failure: bool = False
+    background_connect: bool = False
     check_server_heartbeat: bool = False
     on_connection_lost: Callable[[AbstractConnection], None] | None = None
     restore_connection: Callable[[AbstractConnection], ConnectionRestoration | None] | None = None
@@ -79,6 +80,7 @@ class ConnectionManager:
     _send_heartbeat_task: asyncio.Task[None] = field(init=False, repr=False)
     _monitor_no_message_task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
     _monitor_server_heartbeat_task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
+    _has_connected: bool = field(default=False, init=False)
     _reconnection_count: int = field(default=0, init=False)
     _last_message_received_time: float = field(init=False, default_factory=_time)
     _connected_at_monotonic: float = field(init=False, default=0)
@@ -87,7 +89,8 @@ class ConnectionManager:
     async def __aenter__(self) -> Self:
         await self._task_group.__aenter__()
         self._send_heartbeat_task = self._task_group.create_task(_sleep(0))
-        self._active_connection_state = await self._get_restored_connection_state(is_initial_call=True)
+        if not self.background_connect:
+            self._active_connection_state = await self._get_restored_connection_state(is_initial_call=True)
         return self
 
     async def __aexit__(
@@ -204,12 +207,38 @@ class ConnectionManager:
         return None
 
     async def _create_connection_to_any_server(self) -> tuple[AbstractConnection, ConnectionParameters] | None:
-        for maybe_connection_future in asyncio.as_completed(
-            [self._create_connection_to_one_server(server) for server in self.servers]
-        ):
-            if connection_and_server := await maybe_connection_future:
-                return connection_and_server
-        return None
+        attempts = [asyncio.create_task(self._create_connection_to_one_server(server)) for server in self.servers]
+        selected = None
+
+        async def close_unused_connections() -> None:
+            for attempt_task in attempts:
+                if not attempt_task.done():
+                    attempt_task.cancel()
+            results = await asyncio.gather(*attempts, return_exceptions=True)
+            close_results = await asyncio.gather(
+                *(result[0].close() for result in results if isinstance(result, tuple) and result is not selected),
+                return_exceptions=True,
+            )
+            for result in close_results:
+                if isinstance(result, BaseException):
+                    LOGGER.warning("failed to close an unused connection: %r", result)
+
+        try:
+            for attempt in asyncio.as_completed(attempts):
+                if (selected := await attempt) is not None:
+                    return selected
+            return None
+        finally:
+            cleanup = asyncio.create_task(close_unused_connections())
+            try:
+                await asyncio.shield(cleanup)
+            except BaseException:
+                try:
+                    await cleanup
+                finally:
+                    if selected is not None:
+                        await selected[0].close()
+                raise
 
     async def _connect_to_any_server(self) -> ActiveConnectionState | AnyConnectionIssue:
         from stompman.connection_lifespan import EstablishedConnectionResult  # ruff: ignore[import-outside-top-level]
@@ -296,11 +325,12 @@ class ConnectionManager:
                     self._connected_at_monotonic = time.monotonic()
                     self._last_message_received_time = _time()
                     self._restart_no_message_monitor()
-                    if not is_initial_call:
+                    if self._has_connected or (not is_initial_call and not self.background_connect):
                         LOGGER.warning(
                             "reconnected after connection failure. connection_parameters: %s",
                             connection_result.lifespan.connection_parameters,
                         )
+                    self._has_connected = True
                     return connection_result
 
                 connection_issues.append(connection_result)
@@ -358,7 +388,7 @@ class ConnectionManager:
             try:
                 connection_state = await self._get_active_connection_state()
             except FailedAllConnectAttemptsError as error:
-                if not self.keep_alive_on_connection_failure:
+                if not (self.keep_alive_on_connection_failure or (self.background_connect and not self._has_connected)):
                     raise
                 LOGGER.warning("background read recovery exhausted; keeping client alive. error: %r", error)
                 await _sleep(self.connect_retry_interval)
