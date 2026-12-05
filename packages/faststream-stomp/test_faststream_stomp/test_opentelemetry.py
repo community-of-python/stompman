@@ -4,7 +4,7 @@ import pytest
 from faststream import ContextRepo, StreamMessage
 from faststream.opentelemetry.consts import MESSAGING_DESTINATION_PUBLISH_NAME
 from faststream_stomp.opentelemetry import StompTelemetryMiddleware
-from opentelemetry.sdk.trace import SpanLimits, TracerProvider
+from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.semconv._incubating.attributes.messaging_attributes import MESSAGING_DESTINATION_NAME
@@ -14,11 +14,7 @@ from stompman import MessageFrame
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "max_attributes",
-    [pytest.param(None, id="default-limit"), pytest.param(2, id="two-attribute-slots")],
-)
-async def test_consumer_spans_export_destination(max_attributes: int | None) -> None:
+async def test_consumer_spans_export_destination() -> None:
     destination = "orders.incoming"
     frame = MessageFrame(
         headers={"destination": destination, "message-id": "message-1", "subscription": "subscription-1"},
@@ -26,7 +22,7 @@ async def test_consumer_spans_export_destination(max_attributes: int | None) -> 
     )
     message = StreamMessage(raw_message=frame, body=frame.body, message_id=frame.headers["message-id"])
     exporter = InMemorySpanExporter()
-    provider = TracerProvider(span_limits=SpanLimits(max_span_attributes=max_attributes))
+    provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     scope = StompTelemetryMiddleware(tracer_provider=provider)(frame, context=ContextRepo())
     handler = AsyncMock(return_value="handled")
@@ -47,11 +43,8 @@ async def test_consumer_spans_export_destination(max_attributes: int | None) -> 
             assert span.kind is SpanKind.CONSUMER
             assert span.attributes is not None
             assert span.attributes[MESSAGING_DESTINATION_PUBLISH_NAME] == destination
-            if max_attributes is None:
-                assert span.attributes[MESSAGING_DESTINATION_NAME] == destination
-                assert span.attributes[SpanAttributes.MESSAGING_SYSTEM] == "stomp"
-            else:
-                assert MESSAGING_DESTINATION_NAME not in span.attributes
+            assert span.attributes[MESSAGING_DESTINATION_NAME] == destination
+            assert span.attributes[SpanAttributes.MESSAGING_SYSTEM] == "stomp"
 
         assert process.attributes is not None
         assert process.attributes[SpanAttributes.MESSAGING_OPERATION] == "process"

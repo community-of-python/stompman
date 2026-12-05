@@ -88,6 +88,23 @@ async def test_connect_to_one_server_fails() -> None:
     assert await manager._create_connection_to_one_server(manager.servers[0]) is None
 
 
+async def test_unused_connection_close_failure_does_not_discard_successful_dial() -> None:
+    connections = [BaseMockConnection() for _ in range(3)]
+    manager = EnrichedConnectionManager(
+        connection_class=BaseMockConnection,
+        servers=[ConnectionParameters(host, 12345, "login", "passcode") for host in ("one", "two", "three")],
+    )
+
+    with (
+        mock.patch.object(BaseMockConnection, "connect", side_effect=connections),
+        mock.patch.object(BaseMockConnection, "close", side_effect=ConnectionError("close failed")) as close,
+    ):
+        result = await manager._create_connection_to_any_server()
+
+    assert result is not None
+    assert close.await_count == len(connections) - 1
+
+
 async def test_connect_to_any_server_ok() -> None:
     class MockConnection(BaseMockConnection):
         @classmethod
