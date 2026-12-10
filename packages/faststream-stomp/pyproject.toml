@@ -2,7 +2,7 @@
 name = "faststream-stomp"
 description = "FastStream STOMP broker"
 authors = [{ name = "Lev Vereshchagin", email = "mail@vrslev.com" }]
-dependencies = ["faststream>=0.7.6,<0.8", "stompman>=3.16.0"]
+dependencies = ["faststream>=0.7.6,<0.8", "stompman>=3.20.0"]
 requires-python = ">=3.11"
 readme = "README.md"
 license = { text = "MIT" }
@@ -29,6 +29,7 @@ dev = ["faststream[otel,prometheus]>=0.7.6,<0.8", "asgi-lifespan>=2.1"]
 [tool.hatch.version]
 source = "vcs"
 raw-options.root = "../.."
+raw-options.git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "faststream-stomp-*"]
 fallback-version = "0"
 
 [tool.hatch.build]
