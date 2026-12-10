@@ -9,7 +9,7 @@ from ssl import SSLContext
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Self
 
-from stompman.config import ConnectionId, ConnectionParameters, Heartbeat
+from stompman.config import ConnectionId, ConnectionParameters, Heartbeat, ReceiptTimeoutRecovery
 from stompman.connection import AbstractConnection, Connection
 from stompman.connection_lifespan import ConnectionLifespan
 from stompman.connection_manager import ConnectionManager
@@ -75,8 +75,8 @@ class Client:
     """Cap on concurrently-running message handlers. Set to None to disable the cap."""
 
     connection_class: type[AbstractConnection] = Connection
+    receipt_timeout_recovery: ReceiptTimeoutRecovery | None = None
 
-    _closing: bool = field(default=False, init=False, repr=False)
     _connection_manager: ConnectionManager = field(init=False)
     _receipts: PendingReceipts = field(default_factory=PendingReceipts, init=False)
     _active_subscriptions: ActiveSubscriptions = field(init=False)
@@ -133,6 +133,7 @@ class Client:
 
     async def __aenter__(self) -> Self:
         self._task_group = await self._exit_stack.enter_async_context(asyncio.TaskGroup())
+        self._connection_manager.receipt_timeout_recovery = self.receipt_timeout_recovery
         await self._exit_stack.enter_async_context(self._connection_manager)
         self._listen_task = self._task_group.create_task(self._listen_to_frames())
         return self
@@ -140,7 +141,7 @@ class Client:
     async def __aexit__(
         self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None
     ) -> None:
-        self._closing = True
+        self._connection_manager._closing = True
         try:
             if not exc_value:
                 await self._active_subscriptions.wait_until_empty()
@@ -244,8 +245,6 @@ class Client:
         Return whether this call invalidated the connection. Completion does not
         wait for a replacement connection. Pending sends are never replayed.
         """
-        if self._closing:
-            return False
         return await self._connection_manager.recycle_connection(connection_id)
 
     async def send(

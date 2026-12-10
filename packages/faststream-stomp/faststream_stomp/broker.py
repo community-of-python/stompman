@@ -103,6 +103,7 @@ class StompBroker(
         routers: Sequence[Registrator[stompman.MessageFrame]] = (),
         add_content_length: bool = True,
         receipt_timeout: float | None = None,
+        receipt_timeout_recovery: "stompman.ReceiptTimeoutRecovery | None" = None,
         # Logging args
         logger: LoggerProto | None = EMPTY,
         log_level: int = logging.INFO,
@@ -112,6 +113,8 @@ class StompBroker(
         description: str | None = None,
         tags: Iterable[Tag | TagDict] = (),
     ) -> None:
+        if receipt_timeout_recovery is not None:
+            client.receipt_timeout_recovery = receipt_timeout_recovery
         fd_config = FastDependsConfig(use_fastdepends=apply_types)
         broker_config = BrokerConfigWithStompClient(
             broker_middlewares=middlewares,  # type: ignore[arg-type]

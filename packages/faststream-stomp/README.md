@@ -101,5 +101,22 @@ A broker may keep sending heartbeats while it stops acknowledging sends. Handle
 `await broker.recycle_connection(connection_id)` when your recovery policy calls for it.
 The broker stays in the same lifecycle and the failed message is never replayed by recovery.
 
+To enable automatic recovery without service-side counting, configure the broker:
+
+```python
+broker = faststream_stomp.StompBroker(
+    stompman.Client([server]),
+    receipt_timeout=3.0,
+    receipt_timeout_recovery=stompman.ReceiptTimeoutRecovery(
+        consecutive_timeouts=3,
+        cooldown_seconds=30,
+    ),
+)
+```
+
+The broker option overrides the supplied client's policy. Omitting it uses the client's policy,
+which is disabled by default. A successful SEND receipt resets the count for the sending connection.
+A receipt timeout still raises `SendReceiptError`, including when it triggers recovery.
+
 Pass a synchronous `on_receipt` callback to `broker.publish()` with a per-publish or broker-wide
 `receipt_timeout` to receive the connection identifier on successful confirmation.

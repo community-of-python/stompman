@@ -13,11 +13,13 @@ from stompman.receipts import PendingReceipt, PendingReceipts, ReceiptFailureRea
 class _SendConfirmation:
     receipts: PendingReceipts
     connection_id: ConnectionId
+    connection_manager: ConnectionManager
 
     def confirm(self, pending: PendingReceipt) -> None:
         self.receipts.discard(pending.receipt_id)
         if not pending.result.done():
             pending.result.set_result(None)
+            self.connection_manager.record_send_confirmation(self.connection_id)
 
     def fail_on_error_frame(self, pending: PendingReceipt, frame: ErrorFrame) -> None:
         self.fail(pending, "rejected", frame=frame)
@@ -36,6 +38,8 @@ class _SendConfirmation:
         )
         if not pending.result.done():
             pending.result.set_result(error)
+            if reason == "timeout":
+                self.connection_manager.record_send_timeout(self.connection_id)
         return error
 
 
@@ -63,7 +67,9 @@ async def send_with_receipt(
 
     connection_state = await connection_manager._get_restored_connection_state()
     loop = asyncio.get_running_loop()
-    confirmation = _SendConfirmation(receipts=receipts, connection_id=connection_state.connection_id)
+    confirmation = _SendConfirmation(
+        receipts=receipts, connection_id=connection_state.connection_id, connection_manager=connection_manager
+    )
     pending = PendingReceipt(
         waiter=confirmation,
         connection=connection_state.connection,

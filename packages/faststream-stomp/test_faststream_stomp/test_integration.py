@@ -78,7 +78,10 @@ async def test_artemis_recovery_does_not_replay_sends_with_dropped_receipts(
     destination = f"receipt-recovery-{uuid4()}"
     messages: asyncio.Queue[bytes] = asyncio.Queue()
     producer = stompman.Client([first_server_connection_parameters], connect_retry_interval=0)
-    broker = faststream_stomp.StompBroker(producer)
+    broker = faststream_stomp.StompBroker(
+        producer,
+        receipt_timeout_recovery=stompman.ReceiptTimeoutRecovery(consecutive_timeouts=3, cooldown_seconds=30),
+    )
     consumer = stompman.Client([first_server_connection_parameters], max_concurrent_handlers=1)
     original_payloads = [b"first", b"second", b"third"]
     recovery_payload = b"after recovery"
@@ -114,7 +117,6 @@ async def test_artemis_recovery_does_not_replay_sends_with_dropped_receipts(
                 delivered = [await messages.get() for _ in original_payloads]
             assert delivered == original_payloads
 
-            assert await broker.recycle_connection(original_connection)
             confirmed: list[stompman.ConnectionId] = []
             await broker.publish(recovery_payload, destination, receipt_timeout=5, on_receipt=confirmed.append)
             assert len(confirmed) == 1

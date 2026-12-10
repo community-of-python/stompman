@@ -11,6 +11,7 @@ from stompman.connection import Connection
 
 @dataclass
 class ScriptedBroker:
+    withhold_first_connection: bool = True
     connections: int = 0
     second_handshake: asyncio.Event | None = None
     withheld_payloads: set[bytes] = field(default_factory=set)
@@ -45,7 +46,9 @@ class ScriptedBroker:
             if command == b"SEND":
                 self.sends.append((connection, body))
             if command == b"DISCONNECT" or (
-                command == b"SEND" and connection > 1 and body not in self.withheld_payloads
+                command == b"SEND"
+                and (connection > 1 or not self.withhold_first_connection)
+                and body not in self.withheld_payloads
             ):
                 receipt = next(line.removeprefix(b"receipt:") for line in lines if line.startswith(b"receipt:"))
                 writer.write(b"RECEIPT\nreceipt-id:" + receipt + b"\n\n\x00")
@@ -63,6 +66,8 @@ class ScriptedBroker:
 @asynccontextmanager
 async def scripted_broker(
     connection_class: type[Connection] = Connection,
+    *,
+    receipt_timeout_recovery: stompman.ReceiptTimeoutRecovery | None = None,
 ) -> AsyncGenerator[tuple[ScriptedBroker, StompBroker], None]:
     script = ScriptedBroker()
     async with await asyncio.start_server(script.handle, "127.0.0.1", 0) as server:
@@ -74,6 +79,7 @@ async def scripted_broker(
             check_server_alive_interval_factor=10,
             connect_retry_interval=0,
             connection_class=connection_class,
+            receipt_timeout_recovery=receipt_timeout_recovery,
         )
         broker = StompBroker(client)
         yield script, broker
@@ -88,6 +94,38 @@ async def test_receipt_timeouts_leave_a_heartbeating_connection_open() -> None:
             assert failure.value.reason == "timeout"
         assert script.connections == 1
         assert script.sends == [(1, b"0"), (1, b"1"), (1, b"2")]
+
+
+@pytest.mark.anyio
+async def test_auto_recovery_resets_on_receipt_and_respects_cooldown() -> None:
+    policy = stompman.ReceiptTimeoutRecovery(consecutive_timeouts=3, cooldown_seconds=30)
+    async with scripted_broker(receipt_timeout_recovery=policy) as (script, broker), broker:
+        script.withhold_first_connection = False
+        script.withheld_payloads.add(b"unconfirmed")
+
+        async def send_without_receipt(count: int) -> set[stompman.ConnectionId]:
+            connections = set()
+            for _ in range(count):
+                with pytest.raises(stompman.SendReceiptError) as failure:
+                    await broker.publish(b"unconfirmed", "/queue/test", receipt_timeout=0.1)
+                assert failure.value.reason == "timeout"
+                assert failure.value.connection_id is not None
+                connections.add(failure.value.connection_id)
+            return connections
+
+        confirmed: list[stompman.ConnectionId] = []
+        first_connection = await send_without_receipt(2)
+        await broker.publish(b"reset", "/queue/test", receipt_timeout=1, on_receipt=confirmed.append)
+        assert set(confirmed) == first_connection
+        assert await send_without_receipt(3) == first_connection
+
+        await broker.publish(b"recovered", "/queue/test", receipt_timeout=1, on_receipt=confirmed.append)
+        original, replacement = confirmed
+        assert replacement not in first_connection
+
+        assert await send_without_receipt(3) == {replacement}
+        await broker.publish(b"still connected", "/queue/test", receipt_timeout=1, on_receipt=confirmed.append)
+        assert confirmed == [original, replacement, replacement]
 
 
 @pytest.mark.anyio
