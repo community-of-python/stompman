@@ -25,6 +25,7 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 source = "vcs"
 raw-options.root = "../.."
+raw-options.git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "stompman-*"]
 fallback-version = "0"
 
 [tool.hatch.build]
