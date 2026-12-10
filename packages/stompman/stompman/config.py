@@ -1,6 +1,29 @@
+import math
 from dataclasses import dataclass, field
 from typing import Self, TypedDict
 from urllib.parse import unquote
+
+
+class ConnectionId:
+    """Opaque identity of one established connection."""
+
+    __slots__ = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReceiptTimeoutRecovery:
+    """Recycle a connection after consecutive confirmed SEND timeouts."""
+
+    consecutive_timeouts: int
+    cooldown_seconds: float
+
+    def __post_init__(self) -> None:
+        if self.consecutive_timeouts < 1:
+            msg = "consecutive_timeouts must be at least 1"
+            raise ValueError(msg)
+        if not math.isfinite(self.cooldown_seconds) or self.cooldown_seconds < 0:
+            msg = "cooldown_seconds must be finite and nonnegative"
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True, slots=True)

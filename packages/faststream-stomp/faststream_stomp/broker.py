@@ -2,7 +2,7 @@ import asyncio
 import logging
 import types
 import typing
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 import anyio
@@ -103,6 +103,7 @@ class StompBroker(
         routers: Sequence[Registrator[stompman.MessageFrame]] = (),
         add_content_length: bool = True,
         receipt_timeout: float | None = None,
+        receipt_timeout_recovery: "stompman.ReceiptTimeoutRecovery | None" = None,
         # Logging args
         logger: LoggerProto | None = EMPTY,
         log_level: int = logging.INFO,
@@ -112,6 +113,8 @@ class StompBroker(
         description: str | None = None,
         tags: Iterable[Tag | TagDict] = (),
     ) -> None:
+        if receipt_timeout_recovery is not None:
+            client.receipt_timeout_recovery = receipt_timeout_recovery
         fd_config = FastDependsConfig(use_fastdepends=apply_types)
         broker_config = BrokerConfigWithStompClient(
             broker_middlewares=middlewares,  # type: ignore[arg-type]
@@ -193,6 +196,12 @@ class StompBroker(
 
         return False  # pragma: no cover
 
+    async def recycle_connection(self, connection_id: "stompman.ConnectionId") -> bool:
+        """Invalidate the identified active connection within this broker lifecycle."""
+        if self._stopping or self._connection is None:
+            return False
+        return await self._connection.recycle_connection(connection_id)
+
     async def publish(
         self,
         message: SendableMessage,
@@ -202,6 +211,7 @@ class StompBroker(
         headers: dict[str, str] | None = None,
         add_content_length: bool | None = None,
         receipt_timeout: float | None = None,
+        on_receipt: "Callable[[stompman.ConnectionId], None] | None" = None,
     ) -> None:
         publish_command = StompPublishCommand(
             message,
@@ -211,6 +221,7 @@ class StompBroker(
             headers=headers,
             add_content_length=add_content_length,
             receipt_timeout=receipt_timeout,
+            on_receipt=on_receipt,
         )
         return typing.cast("None", await self._basic_publish(publish_command, producer=self.config.producer))
 

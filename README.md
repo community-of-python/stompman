@@ -113,6 +113,22 @@ pending confirmations on that connection, the same policy as subscriptions. Brok
 Confirmation is not available for `transaction.send()`: a receipt for a transactional `SEND` says nothing about whether
 the `COMMIT` succeeded.
 
+To recover a connection that still sends heartbeats but stops acknowledging sends, pass
+`error.connection_id` from a `SendReceiptError` to `await client.recycle_connection(connection_id)`.
+The call returns whether it invalidated the identified connection. The listener reconnects using
+the configured retry policy. Stale identifiers and requests during shutdown have no effect.
+Recovery does not retry the send, whose delivery may still be unknown.
+
+For per-connection policies, pass a synchronous `on_receipt` callback alongside
+`receipt_timeout`. The client calls it with the connection identifier after a successful
+confirmation, before returning from `send()`.
+
+To recover automatically, configure the client with
+`receipt_timeout_recovery=stompman.ReceiptTimeoutRecovery(consecutive_timeouts=3, cooldown_seconds=30)`.
+Only sends using `receipt_timeout` participate. A successful SEND receipt resets the timeout count
+for that connection. The cooldown applies per client between automatic recoveries. Timeout errors
+still reach the caller, and recovery never resends a message. The policy is disabled by default.
+
 ### Listening for Messages
 
 Now, let's subscribe to a destination and listen for messages:

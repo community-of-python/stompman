@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, assert_never
 from unittest import mock
+from uuid import uuid4
 
 import faker
 import faststream_stomp
@@ -69,6 +70,64 @@ async def test_publisher_starts_before_first_handshake(
                 await broker.publish(b"recovered", faker.pystr(), receipt_timeout=2)
             finally:
                 await broker.stop()
+
+
+async def test_artemis_recovery_does_not_replay_sends_with_dropped_receipts(
+    first_server_connection_parameters: stompman.ConnectionParameters,
+) -> None:
+    destination = f"receipt-recovery-{uuid4()}"
+    messages: asyncio.Queue[bytes] = asyncio.Queue()
+    producer = stompman.Client([first_server_connection_parameters], connect_retry_interval=0)
+    broker = faststream_stomp.StompBroker(
+        producer,
+        receipt_timeout_recovery=stompman.ReceiptTimeoutRecovery(consecutive_timeouts=3, cooldown_seconds=30),
+    )
+    consumer = stompman.Client([first_server_connection_parameters], max_concurrent_handlers=1)
+    original_payloads = [b"first", b"second", b"third"]
+    recovery_payload = b"after recovery"
+
+    async def collect(frame: stompman.MessageFrame) -> None:
+        await messages.put(frame.body)
+
+    async with consumer, broker:
+        subscription = await consumer.subscribe(
+            destination,
+            collect,
+            ack="auto",
+            receipt_timeout=5,
+            on_suppressed_exception=lambda error, _: pytest.fail(str(error)),
+        )
+        try:
+            failed_connections: set[stompman.ConnectionId] = set()
+            for payload in original_payloads:
+                with pytest.raises(stompman.SendReceiptError) as failure:
+                    await broker.publish(
+                        payload,
+                        destination,
+                        headers={"test-drop-stomp-receipt": "true"},
+                        receipt_timeout=0.25,
+                    )
+                assert failure.value.reason == "timeout"
+                assert failure.value.connection_id is not None
+                failed_connections.add(failure.value.connection_id)
+
+            assert len(failed_connections) == 1
+            (original_connection,) = failed_connections
+            async with asyncio.timeout(5):
+                delivered = [await messages.get() for _ in original_payloads]
+            assert delivered == original_payloads
+
+            confirmed: list[stompman.ConnectionId] = []
+            await broker.publish(recovery_payload, destination, receipt_timeout=5, on_receipt=confirmed.append)
+            assert len(confirmed) == 1
+            assert confirmed[0] != original_connection
+            async with asyncio.timeout(5):
+                assert await messages.get() == recovery_payload
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.25):
+                    await messages.get()
+        finally:
+            await subscription.unsubscribe()
 
 
 @pytest.mark.parametrize("publish_method", ["regular", "batch", "broker_regular", "broker_batch"])

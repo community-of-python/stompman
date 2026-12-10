@@ -1,5 +1,5 @@
 from stompman.client import Client
-from stompman.config import ConnectionParameters, Heartbeat
+from stompman.config import ConnectionId, ConnectionParameters, Heartbeat, ReceiptTimeoutRecovery
 from stompman.errors import (
     ConnectionConfirmationTimeout,
     ConnectionLostError,
@@ -52,6 +52,7 @@ __all__ = [
     "ConnectFrame",
     "ConnectedFrame",
     "ConnectionConfirmationTimeout",
+    "ConnectionId",
     "ConnectionLostError",
     "ConnectionParameters",
     "DisconnectFrame",
@@ -66,6 +67,7 @@ __all__ = [
     "MessageFrame",
     "NackFrame",
     "ReceiptFrame",
+    "ReceiptTimeoutRecovery",
     "SendFrame",
     "SendReceiptError",
     "StompProtocolConnectionIssue",

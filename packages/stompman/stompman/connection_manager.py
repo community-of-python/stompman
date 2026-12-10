@@ -9,7 +9,7 @@ from time import time as _time
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal, Self
 
-from stompman.config import ConnectionParameters, Heartbeat
+from stompman.config import ConnectionId, ConnectionParameters, Heartbeat, ReceiptTimeoutRecovery
 from stompman.connection import AbstractConnection
 from stompman.errors import (
     AllServersUnavailable,
@@ -34,6 +34,7 @@ class ActiveConnectionState:
     lifespan: "AbstractConnectionLifespan"
     server_heartbeat: Heartbeat
     connected_at: float
+    connection_id: ConnectionId = field(default_factory=ConnectionId, repr=False, compare=False)
     restoration_task: asyncio.Task[None] | None = field(default=None, repr=False, compare=False)
 
     def is_alive(self, check_server_alive_interval_factor: int) -> bool:
@@ -74,6 +75,11 @@ class ConnectionManager:
     on_connection_lost: Callable[[AbstractConnection], None] | None = None
     restore_connection: Callable[[AbstractConnection], ConnectionRestoration | None] | None = None
 
+    receipt_timeout_recovery: ReceiptTimeoutRecovery | None = None
+
+    _closing: bool = field(default=False, init=False, repr=False)
+    _send_receipt_timeouts: int = field(default=0, init=False)
+    _receipt_recovery_not_before: float = field(default=0, init=False)
     _active_connection_state: ActiveConnectionState | None = field(default=None, init=False)
     _reconnect_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock)
     _task_group: asyncio.TaskGroup = field(init=False, default_factory=asyncio.TaskGroup)
@@ -96,6 +102,7 @@ class ConnectionManager:
     async def __aexit__(
         self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None
     ) -> None:
+        self._closing = True
         self._send_heartbeat_task.cancel()
         tasks = [self._send_heartbeat_task]
         if self._monitor_no_message_task is not None:
@@ -338,30 +345,66 @@ class ConnectionManager:
 
         raise FailedAllConnectAttemptsError(retry_attempts=self.connect_retry_attempts, issues=connection_issues)
 
+    def record_send_confirmation(self, connection_id: ConnectionId) -> None:
+        if (state := self._active_connection_state) is not None and state.connection_id is connection_id:
+            self._send_receipt_timeouts = 0
+
+    def record_send_timeout(self, connection_id: ConnectionId) -> None:
+        policy = self.receipt_timeout_recovery
+        state = self._active_connection_state
+        if policy is None or self._closing or state is None or state.connection_id is not connection_id:
+            return
+
+        self._send_receipt_timeouts += 1
+        now = time.monotonic()
+        if self._send_receipt_timeouts >= policy.consecutive_timeouts and now >= self._receipt_recovery_not_before:
+            self._receipt_recovery_not_before = now + policy.cooldown_seconds
+            self._start_recovery(state, reason="SEND receipt timeout threshold reached")
+
+    async def recycle_connection(self, connection_id: ConnectionId) -> bool:
+        state = self._active_connection_state
+        if self._closing or state is None or state.connection_id is not connection_id:
+            return False
+        await asyncio.shield(self._start_recovery(state, reason="recovery requested"))
+        return True
+
+    def _start_recovery(self, state: ActiveConnectionState, *, reason: str) -> asyncio.Task[None]:
+        self._mark_connection_lost(state, ConnectionLostError(reason=reason))
+        return self._task_group.create_task(self._close_failed_connection(state))
+
     async def _discard_failed_connection_state(
         self,
         connection_state: ActiveConnectionState,
         error_reason: ConnectionLostError,
     ) -> None:
-        if self._active_connection_state is not connection_state:
-            return
+        if self._active_connection_state is connection_state:
+            self._mark_connection_lost(connection_state, error_reason)
+            await self._close_failed_connection(connection_state)
+
+    def _mark_connection_lost(self, connection_state: ActiveConnectionState, error_reason: ConnectionLostError) -> None:
         LOGGER.warning(
             "connection lost. reason: %r, connection_parameters: %s",
             error_reason.reason,
             connection_state.lifespan.connection_parameters,
         )
         self._active_connection_state = None
+        self._send_receipt_timeouts = 0
         self._reconnection_count += 1
         # A successful handshake must not bypass retry spacing when the peer
         # immediately closes the connection again.
         self._reconnect_not_before = self._connected_at_monotonic + self.connect_retry_interval
         if self.on_connection_lost is not None:
             self.on_connection_lost(connection_state.connection)
-        restoration = connection_state.restoration_task
-        if restoration is not None and restoration is not asyncio.current_task() and not restoration.done():
-            restoration.cancel()
-            await asyncio.gather(restoration, return_exceptions=True)
-        await connection_state.connection.close()
+
+    @staticmethod
+    async def _close_failed_connection(connection_state: ActiveConnectionState) -> None:
+        try:
+            restoration = connection_state.restoration_task
+            if restoration is not None and restoration is not asyncio.current_task() and not restoration.done():
+                restoration.cancel()
+                await asyncio.gather(restoration, return_exceptions=True)
+        finally:
+            await connection_state.connection.close()
 
     async def write_heartbeat_reconnecting(self) -> None:
         for _ in range(self.write_retry_attempts):
