@@ -9,7 +9,7 @@ from time import time as _time
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal, Self
 
-from stompman.config import ConnectionParameters, Heartbeat
+from stompman.config import ConnectionId, ConnectionParameters, Heartbeat
 from stompman.connection import AbstractConnection
 from stompman.errors import (
     AllServersUnavailable,
@@ -34,6 +34,7 @@ class ActiveConnectionState:
     lifespan: "AbstractConnectionLifespan"
     server_heartbeat: Heartbeat
     connected_at: float
+    connection_id: ConnectionId = field(default_factory=ConnectionId, repr=False, compare=False)
     restoration_task: asyncio.Task[None] | None = field(default=None, repr=False, compare=False)
 
     def is_alive(self, check_server_alive_interval_factor: int) -> bool:
@@ -338,13 +339,24 @@ class ConnectionManager:
 
         raise FailedAllConnectAttemptsError(retry_attempts=self.connect_retry_attempts, issues=connection_issues)
 
+    async def recycle_connection(self, connection_id: ConnectionId) -> bool:
+        state = self._active_connection_state
+        if state is None or state.connection_id is not connection_id:
+            return False
+        self._mark_connection_lost(state, ConnectionLostError(reason="recovery requested"))
+        await asyncio.shield(self._task_group.create_task(self._close_failed_connection(state)))
+        return True
+
     async def _discard_failed_connection_state(
         self,
         connection_state: ActiveConnectionState,
         error_reason: ConnectionLostError,
     ) -> None:
-        if self._active_connection_state is not connection_state:
-            return
+        if self._active_connection_state is connection_state:
+            self._mark_connection_lost(connection_state, error_reason)
+            await self._close_failed_connection(connection_state)
+
+    def _mark_connection_lost(self, connection_state: ActiveConnectionState, error_reason: ConnectionLostError) -> None:
         LOGGER.warning(
             "connection lost. reason: %r, connection_parameters: %s",
             error_reason.reason,
@@ -357,11 +369,16 @@ class ConnectionManager:
         self._reconnect_not_before = self._connected_at_monotonic + self.connect_retry_interval
         if self.on_connection_lost is not None:
             self.on_connection_lost(connection_state.connection)
-        restoration = connection_state.restoration_task
-        if restoration is not None and restoration is not asyncio.current_task() and not restoration.done():
-            restoration.cancel()
-            await asyncio.gather(restoration, return_exceptions=True)
-        await connection_state.connection.close()
+
+    @staticmethod
+    async def _close_failed_connection(connection_state: ActiveConnectionState) -> None:
+        try:
+            restoration = connection_state.restoration_task
+            if restoration is not None and restoration is not asyncio.current_task() and not restoration.done():
+                restoration.cancel()
+                await asyncio.gather(restoration, return_exceptions=True)
+        finally:
+            await connection_state.connection.close()
 
     async def write_heartbeat_reconnecting(self) -> None:
         for _ in range(self.write_retry_attempts):

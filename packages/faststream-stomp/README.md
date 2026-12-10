@@ -93,3 +93,13 @@ rather than silently claiming confirmation.
 ### Caveats
 
 - When exception is raised in consumer handler, the message will be nacked (FastStream doesn't do this by default)
+
+### Recovering after a SEND receipt timeout
+
+A broker may keep sending heartbeats while it stops acknowledging sends. Handle
+`stompman.SendReceiptError` in your application and pass its `connection_id` to
+`await broker.recycle_connection(connection_id)` when your recovery policy calls for it.
+The broker stays in the same lifecycle and the failed message is never replayed by recovery.
+
+Pass a synchronous `on_receipt` callback to `broker.publish()` with a per-publish or broker-wide
+`receipt_timeout` to receive the connection identifier on successful confirmation.

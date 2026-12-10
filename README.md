@@ -113,6 +113,16 @@ pending confirmations on that connection, the same policy as subscriptions. Brok
 Confirmation is not available for `transaction.send()`: a receipt for a transactional `SEND` says nothing about whether
 the `COMMIT` succeeded.
 
+To recover a connection that still sends heartbeats but stops acknowledging sends, pass
+`error.connection_id` from a `SendReceiptError` to `await client.recycle_connection(connection_id)`.
+The call returns whether it invalidated the identified connection. The listener reconnects using
+the configured retry policy. Stale identifiers and requests during shutdown have no effect.
+Recovery does not retry the send, whose delivery may still be unknown.
+
+For per-connection policies, pass a synchronous `on_receipt` callback alongside
+`receipt_timeout`. The client calls it with the connection identifier after a successful
+confirmation, before returning from `send()`.
+
 ### Listening for Messages
 
 Now, let's subscribe to a destination and listen for messages:

@@ -2,6 +2,7 @@ import asyncio
 import math
 from dataclasses import dataclass
 
+from stompman.config import ConnectionId
 from stompman.connection_manager import ConnectionManager
 from stompman.errors import ConnectionLostError, SendReceiptError
 from stompman.frames import ErrorFrame, SendFrame
@@ -11,6 +12,7 @@ from stompman.receipts import PendingReceipt, PendingReceipts, ReceiptFailureRea
 @dataclass(kw_only=True, slots=True, frozen=True)
 class _SendConfirmation:
     receipts: PendingReceipts
+    connection_id: ConnectionId
 
     def confirm(self, pending: PendingReceipt) -> None:
         self.receipts.discard(pending.receipt_id)
@@ -29,7 +31,9 @@ class _SendConfirmation:
         self.receipts.discard(pending.receipt_id)
         if pending.result.done() and isinstance(existing := pending.result.result(), SendReceiptError):
             return existing
-        error = SendReceiptError(receipt_id=pending.receipt_id, reason=reason, frame=frame)
+        error = SendReceiptError(
+            receipt_id=pending.receipt_id, reason=reason, frame=frame, connection_id=self.connection_id
+        )
         if not pending.result.done():
             pending.result.set_result(error)
         return error
@@ -49,7 +53,7 @@ async def send_with_receipt(
     content_type: str | None,
     add_content_length: bool,
     headers: dict[str, str] | None,
-) -> None:
+) -> ConnectionId:
     if not math.isfinite(receipt_timeout) or receipt_timeout <= 0:
         msg = "receipt_timeout must be a finite positive number"
         raise ValueError(msg)
@@ -59,7 +63,7 @@ async def send_with_receipt(
 
     connection_state = await connection_manager._get_restored_connection_state()
     loop = asyncio.get_running_loop()
-    confirmation = _SendConfirmation(receipts=receipts)
+    confirmation = _SendConfirmation(receipts=receipts, connection_id=connection_state.connection_id)
     pending = PendingReceipt(
         waiter=confirmation,
         connection=connection_state.connection,
@@ -85,18 +89,19 @@ async def send_with_receipt(
     except TimeoutError as error:
         # The frame is fully buffered before draining, so a receipt can win this race.
         if _is_confirmed(pending):
-            return
+            return connection_state.connection_id
         raise confirmation.fail(pending, "timeout") from error
     except ConnectionLostError as error:
         await connection_manager._discard_failed_connection_state(connection_state, error)
         if _is_confirmed(pending):
-            return
+            return connection_state.connection_id
         raise confirmation.fail(pending, "connection_lost") from error
     except BaseException:
         receipts.discard(pending.receipt_id)
         raise
 
     await _await_receipt(pending, confirmation)
+    return connection_state.connection_id
 
 
 async def _await_receipt(pending: PendingReceipt, confirmation: _SendConfirmation) -> None:

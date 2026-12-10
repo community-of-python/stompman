@@ -41,6 +41,7 @@ class StompProducer(ProducerProto[StompPublishCommand]):
 
     async def publish(self, cmd: StompPublishCommand) -> None:
         body, content_type = encode_message(cmd.body, serializer=self.serializer)
+        receipt_options = {} if cmd.on_receipt is None else {"on_receipt": cmd.on_receipt}
         await self.client.send(
             body,
             cmd.destination,
@@ -48,6 +49,7 @@ class StompProducer(ProducerProto[StompPublishCommand]):
             add_content_length=self._resolve_add_content_length(cmd),
             headers=_make_headers_for_publish(cmd),
             receipt_timeout=self._resolve_receipt_timeout(cmd),
+            **receipt_options,
         )
 
     async def request(self, cmd: StompPublishCommand) -> NoReturn:

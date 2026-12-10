@@ -9,7 +9,7 @@ from ssl import SSLContext
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Self
 
-from stompman.config import ConnectionParameters, Heartbeat
+from stompman.config import ConnectionId, ConnectionParameters, Heartbeat
 from stompman.connection import AbstractConnection, Connection
 from stompman.connection_lifespan import ConnectionLifespan
 from stompman.connection_manager import ConnectionManager
@@ -76,6 +76,7 @@ class Client:
 
     connection_class: type[AbstractConnection] = Connection
 
+    _closing: bool = field(default=False, init=False, repr=False)
     _connection_manager: ConnectionManager = field(init=False)
     _receipts: PendingReceipts = field(default_factory=PendingReceipts, init=False)
     _active_subscriptions: ActiveSubscriptions = field(init=False)
@@ -139,6 +140,7 @@ class Client:
     async def __aexit__(
         self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None
     ) -> None:
+        self._closing = True
         try:
             if not exc_value:
                 await self._active_subscriptions.wait_until_empty()
@@ -236,6 +238,16 @@ class Client:
             if self.on_error_frame:
                 self.on_error_frame(frame)
 
+    async def recycle_connection(self, connection_id: ConnectionId) -> bool:
+        """Invalidate the identified active connection and let the listener reconnect.
+
+        Return whether this call invalidated the connection. Completion does not
+        wait for a replacement connection. Pending sends are never replayed.
+        """
+        if self._closing:
+            return False
+        return await self._connection_manager.recycle_connection(connection_id)
+
     async def send(
         self,
         body: bytes,
@@ -245,9 +257,11 @@ class Client:
         add_content_length: bool = True,
         headers: dict[str, str] | None = None,
         receipt_timeout: float | None = None,
+        on_receipt: Callable[[ConnectionId], None] | None = None,
     ) -> None:
+        """Send a message and optionally report the connection after a successful receipt."""
         if receipt_timeout is not None:
-            await send_with_receipt(
+            connection_id = await send_with_receipt(
                 connection_manager=self._connection_manager,
                 receipts=self._receipts,
                 receipt_timeout=receipt_timeout,
@@ -257,7 +271,12 @@ class Client:
                 add_content_length=add_content_length,
                 headers=headers,
             )
+            if on_receipt is not None:
+                on_receipt(connection_id)
             return
+        if on_receipt is not None:
+            msg = "on_receipt requires receipt_timeout"
+            raise ValueError(msg)
         await self._connection_manager.write_frame_reconnecting(
             SendFrame.build(
                 body=body,

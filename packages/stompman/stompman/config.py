@@ -3,6 +3,12 @@ from typing import Self, TypedDict
 from urllib.parse import unquote
 
 
+class ConnectionId:
+    """Opaque identity of one established connection."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class Heartbeat:
     will_send_interval_ms: int

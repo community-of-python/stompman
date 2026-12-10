@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from stompman.config import ConnectionParameters  # ruff: ignore[typing-only-first-party-import]
+from stompman.config import ConnectionId, ConnectionParameters
 from stompman.frames import ErrorFrame, HeartbeatFrame, MessageFrame, ReceiptFrame
 
 
@@ -71,3 +71,4 @@ class SendReceiptError(Error):
     receipt_id: str
     reason: Literal["rejected", "timeout", "connection_lost"]
     frame: ErrorFrame | None = field(default=None, repr=False)
+    connection_id: ConnectionId | None = field(default=None, repr=False, compare=False)

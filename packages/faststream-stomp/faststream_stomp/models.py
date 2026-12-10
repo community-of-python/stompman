@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 import stompman
 from faststream import AckPolicy, BatchPublishCommand, PublishCommand, PublishType, StreamMessage
@@ -14,6 +14,9 @@ from faststream._internal.configs import (
 from faststream._internal.types import AsyncCallable
 from faststream._internal.utils.functions import to_async
 from faststream.message import decode_message, gen_cor_id
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class StompStreamMessage(StreamMessage[stompman.AckableMessageFrame]):
@@ -57,6 +60,7 @@ class StompPublishCommand(BatchPublishCommand):
         headers: dict[str, Any] | None = None,
         add_content_length: bool | None = None,
         receipt_timeout: float | None = None,
+        on_receipt: "Callable[[stompman.ConnectionId], None] | None" = None,
     ) -> None:
         super().__init__(
             body,
@@ -69,6 +73,7 @@ class StompPublishCommand(BatchPublishCommand):
         )
         self.add_content_length = add_content_length
         self.receipt_timeout = receipt_timeout
+        self.on_receipt = on_receipt
 
     @classmethod
     def from_cmd(
@@ -94,6 +99,7 @@ class StompPublishCommand(BatchPublishCommand):
             headers=cmd.headers,
             add_content_length=add_content_length,
             receipt_timeout=receipt_timeout,
+            on_receipt=cmd.on_receipt if isinstance(cmd, StompPublishCommand) else None,
         )
 
 

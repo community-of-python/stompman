@@ -1,6 +1,6 @@
 services:
   activemq-artemis:
-    image: apache/activemq-artemis:2.37.0-alpine
+    build: ./scripts/artemis-test
     environment:
       ARTEMIS_USER: admin
       ARTEMIS_PASSWORD: ":=123"
