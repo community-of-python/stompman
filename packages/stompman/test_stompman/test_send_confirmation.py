@@ -239,7 +239,7 @@ async def test_cancellation_while_writing_removes_pending_state(
     assert not client._receipts.pending
 
 
-async def test_receipt_delivered_at_the_deadline_confirms_send() -> None:
+async def test_receipt_delivered_before_timeout_resumes_confirms_send() -> None:
     loop = asyncio.get_running_loop()
     result: asyncio.Future[stompman.Error | None] = loop.create_future()
     pending = PendingReceipt(
@@ -247,10 +247,11 @@ async def test_receipt_delivered_at_the_deadline_confirms_send() -> None:
         connection=mock.Mock(),
         receipt_id="receipt-id",
         epoch=0,
-        deadline=loop.time() + 0.05,
+        deadline=loop.time(),
         result=result,
     )
-    loop.call_at(pending.deadline, result.set_result, None)
+    # Deliver the receipt after the timeout callback but before it wakes the waiter.
+    loop.call_soon(loop.call_soon, result.set_result, None)
 
     assert await wait_for_result(pending) is None
 
