@@ -105,14 +105,52 @@ async def test_uncorrelated_error_rejects_pending_send(
     assert not client._receipts.pending
 
 
-async def test_timeout_raises_and_removes_pending_state(client: stompman.Client, outgoing: Outgoing) -> None:
-    task = asyncio.create_task(client.send(b"hi", "destination", receipt_timeout=0.05))
+@pytest.mark.parametrize(("receipt_timeout", "send_timeout"), [(0.05, None), (1.0, 0.05)])
+async def test_timeout_raises_and_removes_pending_state(
+    client: stompman.Client, outgoing: Outgoing, receipt_timeout: float, send_timeout: float | None
+) -> None:
+    task = asyncio.create_task(
+        client.send(b"hi", "destination", receipt_timeout=receipt_timeout, send_timeout=send_timeout)
+    )
     await next_send(outgoing)
 
     with pytest.raises(stompman.SendReceiptError, match="timeout"):
         await task
 
     assert not client._receipts.pending
+
+
+async def test_send_deadline_during_connection_restoration_does_not_write(
+    client: stompman.Client, outgoing: Outgoing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def restore_connection() -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        type(client._connection_manager),
+        "_get_restored_connection_state",
+        mock.AsyncMock(side_effect=restore_connection),
+    )
+    with pytest.raises(TimeoutError):
+        await client.send(b"hi", "destination", receipt_timeout=1, send_timeout=0.05)
+
+    assert not any(isinstance(frame, stompman.SendFrame) for frame in remaining_frames(outgoing))
+    assert not client._receipts.pending
+
+
+async def test_send_timeout_requires_a_receipt_timeout(client: stompman.Client) -> None:
+    with pytest.raises(ValueError, match="send_timeout requires receipt_timeout"):
+        await client.send(b"hi", "destination", send_timeout=1)
+
+
+@pytest.mark.parametrize("send_timeout", [0.0, -1.0, math.inf, math.nan])
+async def test_invalid_send_timeout_fails_before_write(
+    client: stompman.Client, outgoing: Outgoing, send_timeout: float
+) -> None:
+    with pytest.raises(ValueError, match="send_timeout must be a finite positive number"):
+        await client.send(b"hi", "destination", receipt_timeout=1, send_timeout=send_timeout)
+
+    assert not any(isinstance(frame, stompman.SendFrame) for frame in remaining_frames(outgoing))
 
 
 async def test_connection_loss_raises_and_removes_pending_state(

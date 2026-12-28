@@ -256,6 +256,7 @@ class Client:
         add_content_length: bool = True,
         headers: dict[str, str] | None = None,
         receipt_timeout: float | None = None,
+        send_timeout: float | None = None,
         on_receipt: Callable[[ConnectionId], None] | None = None,
     ) -> None:
         """Send a message and optionally report the connection after a successful receipt."""
@@ -264,6 +265,7 @@ class Client:
                 connection_manager=self._connection_manager,
                 receipts=self._receipts,
                 receipt_timeout=receipt_timeout,
+                send_timeout=send_timeout,
                 body=body,
                 destination=destination,
                 content_type=content_type,
@@ -273,6 +275,9 @@ class Client:
             if on_receipt is not None:
                 on_receipt(connection_id)
             return
+        if send_timeout is not None:
+            msg = "send_timeout requires receipt_timeout"
+            raise ValueError(msg)
         if on_receipt is not None:
             msg = "on_receipt requires receipt_timeout"
             raise ValueError(msg)

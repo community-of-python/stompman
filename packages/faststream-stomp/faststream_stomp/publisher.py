@@ -21,6 +21,11 @@ from faststream_stomp.models import (
 )
 
 
+class _SendOptions(typing.TypedDict, total=False):
+    on_receipt: "typing.Callable[[stompman.ConnectionId], None]"
+    send_timeout: float
+
+
 class StompProducer(ProducerProto[StompPublishCommand]):
     _parser: AsyncCallable
     _decoder: AsyncCallable
@@ -41,7 +46,11 @@ class StompProducer(ProducerProto[StompPublishCommand]):
 
     async def publish(self, cmd: StompPublishCommand) -> None:
         body, content_type = encode_message(cmd.body, serializer=self.serializer)
-        receipt_options = {} if cmd.on_receipt is None else {"on_receipt": cmd.on_receipt}
+        options: _SendOptions = {}
+        if cmd.on_receipt is not None:
+            options["on_receipt"] = cmd.on_receipt
+        if cmd.send_timeout is not None:
+            options["send_timeout"] = cmd.send_timeout
         await self.client.send(
             body,
             cmd.destination,
@@ -49,7 +58,7 @@ class StompProducer(ProducerProto[StompPublishCommand]):
             add_content_length=self._resolve_add_content_length(cmd),
             headers=_make_headers_for_publish(cmd),
             receipt_timeout=self._resolve_receipt_timeout(cmd),
-            **receipt_options,
+            **options,
         )
 
     async def request(self, cmd: StompPublishCommand) -> NoReturn:
@@ -134,6 +143,7 @@ class StompPublisher(PublisherUsecase):
         headers: dict[str, str] | None = None,
         add_content_length: bool | None = None,
         receipt_timeout: float | None = None,
+        send_timeout: float | None = None,
     ) -> None:
         publish_command = StompPublishCommand(
             message,
@@ -143,6 +153,7 @@ class StompPublisher(PublisherUsecase):
             headers=headers,
             add_content_length=self.config.add_content_length if add_content_length is None else add_content_length,
             receipt_timeout=self.config.receipt_timeout if receipt_timeout is None else receipt_timeout,
+            send_timeout=send_timeout,
         )
         return typing.cast(
             "None",
