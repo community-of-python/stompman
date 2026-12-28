@@ -81,7 +81,11 @@ await publisher.publish("another message")
 The default is `None` everywhere, which preserves the existing behavior. A failed confirmation raises
 `stompman.SendReceiptError` from `publish()`, with `reason` equal to `rejected`, `timeout`, or `connection_lost`.
 
-`timeout` and `connection_lost` are ambiguous outcomes: the broker may have accepted the message even though its
+Use `send_timeout` on an individual `publish()` call to bound connection restoration and receipt waiting together.
+It requires an effective `receipt_timeout`. An elapsed send deadline before the write raises `TimeoutError`,
+while an elapsed deadline after a write attempt raises `stompman.SendReceiptError`.
+
+An uncorrelated broker error, `timeout` or `connection_lost` is an ambiguous outcome: the broker may have accepted the message even though its
 receipt was lost. Nothing is replayed automatically: give each application event a stable ID and deduplicate in the
 broker or downstream consumer if you retry. `JMSCorrelationID` alone does not deduplicate anything. And a receipt only
 means the broker took ownership: it does not mean a consumer has processed the message.

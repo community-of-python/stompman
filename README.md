@@ -92,10 +92,15 @@ The default `receipt_timeout=None` preserves the existing write-only behavior. A
 It covers writing `SEND` and waiting for its receipt, after a connection is available. The client generates the
 `receipt` header itself, so passing your own `receipt` header with `receipt_timeout` is an error.
 
-A failure raises `stompman.SendReceiptError`, with `reason` equal to `rejected`, `timeout`, or `connection_lost`.
+Pass `send_timeout` together with `receipt_timeout` to cap the total time spent restoring the connection, writing
+`SEND`, and waiting for the receipt. A deadline reached before writing raises `TimeoutError`. Once writing has
+been attempted, a missed deadline raises `SendReceiptError` with `reason="timeout"`. Both timeouts are in seconds.
+
+A failed confirmation raises `stompman.SendReceiptError`, with `reason` equal to `rejected`, `timeout`, or `connection_lost`.
 Raw broker error frames are available through `error.frame`, but are excluded from the exception's representation.
 
-Only `rejected` is a definitive answer. On `timeout` and `connection_lost` the outcome is **ambiguous**: the frame is
+A `rejected` error is definitive when its broker frame carries the matching `receipt-id`. For an uncorrelated
+`ERROR`, `timeout` or `connection_lost`, the outcome is **ambiguous**: the frame is
 fully buffered before the socket is drained, so the broker may well have accepted the message even though the
 confirmation was lost. A confirmed send still waits for a connection through `connect_retry_attempts`, but the write
 itself is attempted exactly once: `write_retry_attempts` does not apply, because a connection can fail after the frame

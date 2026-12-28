@@ -292,6 +292,21 @@ class TestReceiptTimeout:
 
         assert client_mock.send.await_args.kwargs["receipt_timeout"] == expected
 
+    @pytest.mark.parametrize("use_publisher", [False, True])
+    async def test_publish_forwards_send_timeout(
+        self, fake_connection_params: stompman.ConnectionParameters, *, use_publisher: bool
+    ) -> None:
+        client, client_mock = make_mock_client(fake_connection_params)
+        broker = faststream_stomp.StompBroker(client, receipt_timeout=3.0)
+
+        if use_publisher:
+            await broker.publisher("events").publish("message", send_timeout=1.0)
+        else:
+            await broker.publish("message", "events", send_timeout=1.0)
+
+        assert client_mock.send.await_args.kwargs["send_timeout"] == pytest.approx(1.0)
+        assert client_mock.send.await_args.kwargs["receipt_timeout"] == pytest.approx(3.0)
+
     async def test_publisher_decorator_default(self, broker: faststream_stomp.StompBroker, faker: faker.Faker) -> None:
         receipt_timeout = faker.pyfloat(min_value=1, max_value=10)
         publisher = broker.publisher(faker.pystr(), receipt_timeout=receipt_timeout)

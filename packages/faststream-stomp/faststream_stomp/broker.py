@@ -211,6 +211,7 @@ class StompBroker(
         headers: dict[str, str] | None = None,
         add_content_length: bool | None = None,
         receipt_timeout: float | None = None,
+        send_timeout: float | None = None,
         on_receipt: "Callable[[stompman.ConnectionId], None] | None" = None,
     ) -> None:
         publish_command = StompPublishCommand(
@@ -221,6 +222,7 @@ class StompBroker(
             headers=headers,
             add_content_length=add_content_length,
             receipt_timeout=receipt_timeout,
+            send_timeout=send_timeout,
             on_receipt=on_receipt,
         )
         return typing.cast("None", await self._basic_publish(publish_command, producer=self.config.producer))

@@ -60,6 +60,7 @@ class StompPublishCommand(BatchPublishCommand):
         headers: dict[str, Any] | None = None,
         add_content_length: bool | None = None,
         receipt_timeout: float | None = None,
+        send_timeout: float | None = None,
         on_receipt: "Callable[[stompman.ConnectionId], None] | None" = None,
     ) -> None:
         super().__init__(
@@ -73,6 +74,7 @@ class StompPublishCommand(BatchPublishCommand):
         )
         self.add_content_length = add_content_length
         self.receipt_timeout = receipt_timeout
+        self.send_timeout = send_timeout
         self.on_receipt = on_receipt
 
     @classmethod
@@ -99,6 +101,7 @@ class StompPublishCommand(BatchPublishCommand):
             headers=cmd.headers,
             add_content_length=add_content_length,
             receipt_timeout=receipt_timeout,
+            send_timeout=cmd.send_timeout if isinstance(cmd, StompPublishCommand) else None,
             on_receipt=cmd.on_receipt if isinstance(cmd, StompPublishCommand) else None,
         )
 
